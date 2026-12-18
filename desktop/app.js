@@ -7,6 +7,7 @@ import { createModelManager, createNativeModelRequest } from './model-manager.js
 const SETTINGS_KEY = 'local-voice-desktop-settings';
 const DEFAULT_SETTINGS = {
   voice: 'af_bella',
+  tone: 'normal',
   rate: 1,
   serverMode: false,
 };
@@ -46,6 +47,7 @@ const state = {
   cancelPlayback: null,
   lastSpeak: null,
   voicesLoaded: false,
+  voices: [],
   modelCatalog: null,
   modelsChecked: false,
   track: null,
@@ -89,6 +91,8 @@ const els = {
   timeText: document.querySelector('#time-text'),
   uploadTrigger: document.querySelector('#upload-trigger'),
   voiceSelect: document.querySelector('#voice-select'),
+  toneField: document.querySelector('#tone-field'),
+  toneSelect: document.querySelector('#tone-select'),
   modelsButton: document.querySelector('#models-button'),
   modelsClose: document.querySelector('#models-close'),
   modelsOverlay: document.querySelector('#models-overlay'),
@@ -108,6 +112,7 @@ function saveSettings() {
     SETTINGS_KEY,
     JSON.stringify({
       voice: els.voiceSelect.value,
+      tone: els.toneSelect.value || loadSettings().tone,
       rate: Number(els.rateInput.value),
       serverMode: els.serverMode.checked,
     }),
@@ -511,8 +516,18 @@ async function loadServiceState() {
   render();
 }
 
+function syncToneOptions() {
+  const tones = state.voices.find((voice) => voice.id === els.voiceSelect.value)?.tones ?? [];
+  els.toneField.hidden = !tones.length;
+  els.toneSelect.replaceChildren(...tones.map((tone) =>
+    new Option(tone[0].toUpperCase() + tone.slice(1), tone)));
+  const preferred = loadSettings().tone;
+  if (tones.includes(preferred)) els.toneSelect.value = preferred;
+}
+
 async function loadVoices() {
   const payload = await fetchJson('/voices');
+  state.voices = payload.voices;
   const selected = els.voiceSelect.value || loadSettings().voice;
   els.voiceSelect.innerHTML = '';
   for (const voice of payload.voices) {
@@ -520,8 +535,9 @@ async function loadVoices() {
     option.value = voice.id;
     const installed = state.modelCatalog?.languages.some((language) =>
       language.voices.some((item) => item.id === voice.id && item.installed));
-    option.disabled = Boolean(state.modelCatalog) && !installed;
-    option.textContent = `${voice.label} (${voice.id})${state.modelCatalog && !installed ? ' (setup needed)' : ''}`;
+    option.disabled = state.modelCatalog ? !installed : voice.available === false;
+    const name = voice.tones ? voice.label : `${voice.label} (${voice.id})`;
+    option.textContent = `${name}${option.disabled ? ' (setup needed)' : ''}`;
     els.voiceSelect.append(option);
   }
   const usable = [...els.voiceSelect.options].filter((option) => !option.disabled);
@@ -529,7 +545,9 @@ async function loadVoices() {
     ? selected
     : usable[0]?.value ?? '';
   state.voicesLoaded = true;
+  syncToneOptions();
   saveSettings();
+  render();
 }
 
 function updatePlaybackFromAudio() {
@@ -542,10 +560,21 @@ function updatePlaybackFromAudio() {
     state.track.items[currentIndex].duration = els.audio.duration;
   }
   const completedBeforeCurrent = Math.max(state.activeChunk - 1, 0);
-  const fraction = els.audio.currentTime / els.audio.duration;
+  const duration = Number.isFinite(els.audio.duration) ? els.audio.duration : state.estimatedDuration;
+  const fraction = duration ? Math.min(1, els.audio.currentTime / duration) : 0;
   state.playbackPercent = ((completedBeforeCurrent + fraction) / state.totalChunks) * 100;
   syncTimeLabel();
   render();
+}
+
+async function cancelJob(jobId) {
+  try {
+    await fetchJson('/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId }),
+    });
+  } catch (_) {}
 }
 
 async function stopPlayback({ cancelServer = true } = {}) {
@@ -561,13 +590,10 @@ async function stopPlayback({ cancelServer = true } = {}) {
   cleanupCurrentAudioUrl();
 
   if (cancelServer && state.lastSpeak?.jobId) {
-    try {
-      await fetchJson('/stop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ job_id: state.lastSpeak.jobId }),
-      });
-    } catch (_) {}
+    const jobId = state.lastSpeak.jobId;
+    state.lastSpeak.jobId = null;
+    state.track = null;
+    await cancelJob(jobId);
   }
 
   state.playing = false;
@@ -581,11 +607,14 @@ async function stopPlayback({ cancelServer = true } = {}) {
   render();
 }
 
-async function playBlob(blob, token, { index = 0, startTime = 0 } = {}) {
+async function playClip(source, token, { index = 0, startTime = 0 } = {}) {
   cleanupCurrentAudioUrl();
-  state.currentAudioUrl = URL.createObjectURL(blob);
-  els.audio.src = state.currentAudioUrl;
-  els.audio.currentTime = 0;
+  if (typeof source === 'string') {
+    els.audio.src = source;
+  } else {
+    state.currentAudioUrl = URL.createObjectURL(source);
+    els.audio.src = state.currentAudioUrl;
+  }
   if (state.track) {
     state.track.currentIndex = index;
   }
@@ -607,6 +636,7 @@ async function playBlob(blob, token, { index = 0, startTime = 0 } = {}) {
     const onError = () => finalize('error');
 
     const finalize = (result) => {
+      if (state.cancelPlayback !== cancelPlayback) return;
       els.audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       els.audio.removeEventListener('ended', onEnded);
       els.audio.removeEventListener('error', onError);
@@ -640,11 +670,10 @@ async function playBlob(blob, token, { index = 0, startTime = 0 } = {}) {
       }
       state.playing = true;
       state.paused = false;
+      setLoading(false);
+      setStatus('Playing');
       render();
-    }).catch((error) => {
-      finalize('error');
-      reject(error);
-    });
+    }).catch(onError);
   });
 }
 
@@ -656,11 +685,12 @@ async function playSingleClip(blob, token) {
   await playTrackFrom(0, token, 0);
 }
 
-async function playChunkQueue(chunks, token) {
+async function playChunkQueue(chunks, token, liveUrl) {
   state.track = {
     items: chunks.map((chunk) => ({ url: chunk.url, blob: null, duration: null })),
     currentIndex: 0,
   };
+  if (liveUrl) state.track.items[0].liveUrl = apiBase() + liveUrl;
   await playTrackFrom(0, token, 0);
 }
 
@@ -676,19 +706,20 @@ async function playTrackFrom(startIndex, token, startTime = 0) {
     }
 
     state.activeChunk = index + 1;
-    if (!items[index].blob && items[index].url) {
+    if (items[index].liveUrl) {
+      setLoading(true, 'Starting live audio…');
+    } else if (!items[index].blob && items[index].url) {
       setLoading(true, `Fetching chunk ${index + 1} of ${items.length}…`);
     }
     render();
 
-    const blob = await ensureTrackBlob(index);
+    const source = items[index].liveUrl ?? await ensureTrackBlob(index);
     if (token !== state.playToken) {
       return;
     }
 
-    setLoading(false);
     const seekTime = index === startIndex ? startTime : 0;
-    const result = await playBlob(blob, token, { index, startTime: seekTime });
+    const result = await playClip(source, token, { index, startTime: seekTime });
     if (result !== 'ended') {
       return;
     }
@@ -723,6 +754,14 @@ async function seekBy(seconds) {
   }
 
   const currentIndex = state.track.currentIndex ?? 0;
+  if (state.track.items[currentIndex].liveUrl && !Number.isFinite(els.audio.duration)) {
+    const ranges = els.audio.seekable;
+    if (ranges.length) {
+      els.audio.currentTime = Math.max(ranges.start(0),
+        Math.min(ranges.end(ranges.length - 1), els.audio.currentTime + seconds));
+    }
+    return;
+  }
   let currentDuration = Number.isFinite(els.audio.duration)
     ? els.audio.duration
     : await ensureTrackDuration(currentIndex);
@@ -769,14 +808,16 @@ async function handleSpeak() {
     return;
   }
 
-  await stopPlayback({ cancelServer: false });
+  await stopPlayback({ cancelServer: state.playing || state.paused || state.loading });
 
   const voice = els.voiceSelect.value || DEFAULT_SETTINGS.voice;
+  const tone = els.toneSelect.value || undefined;
+  const live = voice.startsWith('caramel-2-');
   const rate = Number(els.rateInput.value);
   const threshold = chunkThreshold();
   const token = state.playToken + 1;
   state.playToken = token;
-  state.lastSpeak = { text, voice, rate, jobId: null };
+  state.lastSpeak = { text, voice, rate, tone, jobId: null };
   state.estimatedDuration = estimateDuration(text, rate);
 
   setLoading(true, text.length > threshold ? 'Batching audio chunks…' : 'Synthesizing…');
@@ -789,7 +830,7 @@ async function handleSpeak() {
   render();
 
   try {
-    if (text.length <= threshold) {
+    if (!live && text.length <= threshold) {
       const blob = await fetchBlob('/synthesize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -810,18 +851,23 @@ async function handleSpeak() {
       body: JSON.stringify({
         text,
         voice,
+        tone,
+        live,
         rate,
         format: 'mp3',
         chunking: { strategy: 'sentence', target_chars: 500, max_chars: 1000 },
       }),
     });
     if (token !== state.playToken) {
+      await cancelJob(streamResult.job_id);
       return;
     }
     state.lastSpeak.jobId = streamResult.job_id;
     setStatus('Playing');
-    await playChunkQueue(streamResult.chunks, token);
+    await playChunkQueue(streamResult.chunks, token, streamResult.live_url);
   } catch (error) {
+    if (token !== state.playToken) return;
+    if (state.lastSpeak.jobId) await stopPlayback();
     setLoading(false);
     state.playing = false;
     state.paused = false;
@@ -853,10 +899,12 @@ async function handleDownload() {
   }
 
   const voice = els.voiceSelect.value || DEFAULT_SETTINGS.voice;
+  const tone = els.toneSelect.value || undefined;
   const rate = Number(els.rateInput.value);
   const downloadJobId = state.lastSpeak
     && state.lastSpeak.text === currentText
     && state.lastSpeak.voice === voice
+    && state.lastSpeak.tone === tone
     && state.lastSpeak.rate === rate
       ? state.lastSpeak.jobId
       : null;
@@ -872,6 +920,7 @@ async function handleDownload() {
         job_id: downloadJobId,
         text: currentText,
         voice,
+        tone,
         rate,
         format: 'mp3',
         chunking: { strategy: 'sentence', target_chars: 500, max_chars: 1000 },
@@ -1049,7 +1098,12 @@ async function init() {
       closeSettings();
     }
   });
-  els.voiceSelect.addEventListener('change', saveSettings);
+  els.voiceSelect.addEventListener('change', () => {
+    syncToneOptions();
+    saveSettings();
+    render();
+  });
+  els.toneSelect.addEventListener('change', saveSettings);
   els.ffmpegPath.addEventListener('change', () => {
     handleFfmpegPathChange().catch((error) => showError(error.message));
   });

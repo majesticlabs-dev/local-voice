@@ -5,6 +5,7 @@ import { MSG, JOB_STATUS } from './constants.js';
 const $ = (s) => document.querySelector(s);
 
 let settings;
+let voices = [];
 let api;
 let serviceReady = false;
 let selectedVoiceAvailable = true;
@@ -86,10 +87,25 @@ async function checkHealth() {
   return serviceReady;
 }
 
+function syncToneOptions() {
+  const tones = voices.find((voice) => voice.id === settings.voice)?.tones ?? [];
+  $('#tone-row').hidden = !tones.length || !selectedVoiceAvailable;
+  const select = $('#tone-select');
+  select.innerHTML = '';
+  for (const tone of tones) {
+    const option = document.createElement('option');
+    option.value = tone;
+    option.textContent = tone[0].toUpperCase() + tone.slice(1);
+    select.appendChild(option);
+  }
+  if (tones.includes(settings.tone)) select.value = settings.tone;
+}
+
 async function loadVoices() {
   const select = $('#voice-select');
   try {
     const data = await api.voices();
+    voices = data.voices;
     select.innerHTML = '';
     for (const v of data.voices) {
       const opt = document.createElement('option');
@@ -108,6 +124,7 @@ async function loadVoices() {
     }
     select.value = settings.voice;
     selectedVoiceAvailable = Boolean(selected) && selected.available !== false;
+    syncToneOptions();
     if (!selectedVoiceAvailable && currentJob.status === JOB_STATUS.IDLE) {
       $('#status-text').textContent = 'Open desktop Model Manager to download this voice';
     }
@@ -115,6 +132,7 @@ async function loadVoices() {
   } catch (_) {
     select.innerHTML = '<option value="">Voices unavailable</option>';
     selectedVoiceAvailable = false;
+    syncToneOptions();
     syncTransportButtons();
   }
 }
@@ -208,7 +226,12 @@ $('#voice-select').addEventListener('change', async (e) => {
   if (!e.target.value || e.target.selectedOptions[0]?.disabled) return;
   settings = await setSetting('voice', e.target.value);
   selectedVoiceAvailable = true;
+  syncToneOptions();
   syncTransportButtons();
+});
+
+$('#tone-select').addEventListener('change', async (e) => {
+  settings = await setSetting('tone', e.target.value);
 });
 
 $('#rate-slider').addEventListener('input', async (e) => {

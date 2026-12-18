@@ -1,4 +1,7 @@
 from abc import ABC, abstractmethod
+from typing import BinaryIO, Callable
+
+from ..core.models import Tone
 
 
 class TTSProvider(ABC):
@@ -18,6 +21,9 @@ class TTSProvider(ABC):
         RouterProvider to dispatch; default providers return False."""
         return False
 
+    def for_voice(self, voice: str) -> "TTSProvider":
+        return self
+
     @abstractmethod
     def synthesize(self, text: str, voice: str, rate: float, audio_format: str) -> bytes:
         """Return audio bytes in the requested format (wav or mp3)."""
@@ -32,3 +38,14 @@ class TTSProvider(ABC):
     def cancel(self, job_id: str) -> None:
         """Cancel a running job. Default: no-op (override for async engines)."""
         pass
+
+
+class StreamingTTSProvider(TTSProvider):
+    """An engine that can encode a whole document incrementally into one file."""
+
+    @abstractmethod
+    def write_audio(
+        self, destination: BinaryIO, chunks: list[str], voice: str, rate: float,
+        fmt: str, tone: Tone, cancelled: Callable[[], bool] = lambda: False,
+    ) -> None:
+        ...

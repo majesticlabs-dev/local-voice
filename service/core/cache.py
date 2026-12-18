@@ -7,8 +7,9 @@ from .config import config
 CACHE_FORMAT_VERSION = "v2"
 
 
-def cache_key(text: str, voice: str, rate: float, fmt: str) -> str:
-    h = hashlib.sha256(f"{CACHE_FORMAT_VERSION}|{text}|{voice}|{rate}|{fmt}".encode()).hexdigest()[:16]
+def cache_key(text: str, voice: str, rate: float, fmt: str, tone: str = "normal") -> str:
+    variant = fmt if tone == "normal" else f"{fmt}|{tone}"
+    h = hashlib.sha256(f"{CACHE_FORMAT_VERSION}|{text}|{voice}|{rate}|{variant}".encode()).hexdigest()[:16]
     return h
 
 

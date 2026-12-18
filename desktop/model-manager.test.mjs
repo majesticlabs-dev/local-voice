@@ -92,6 +92,28 @@ test('selection lists shared bytes once, unknown sizes, and never starts a downl
   assert.deepEqual(t.calls.map((call) => call.path), ['/models', '/models/migration']);
 });
 
+test('Caramel is a separate choice and a partial install only transfers missing files', async () => {
+  const pack = { id: 'caramel-2', label: 'Caramel-2', engine: 'caramel', installed: false,
+    assets: ['caramel-model', 'caramel-config'], voices: [{ id: 'caramel-2-female', label: 'Female' }] };
+  const t = setup({ responses: { '/models': { ...catalog, packs: [pack], assets: [
+    ...catalog.assets, { id: 'caramel-model', size_bytes: 2201743416, state: 'verified' },
+    { id: 'caramel-config', size_bytes: 4171, state: 'absent' },
+  ] } } });
+  await t.manager.refresh();
+  const choice = t.root['#model-choices'].children.at(-1).children[0];
+  assert.equal(choice.value, 'caramel-2');
+  assert.equal(choice.checked, false);
+  choice.checked = true;
+  choice.change();
+  assert.match(t.root['#model-size'].textContent, /4\.1 KiB/);
+  assert.equal(t.calls.length, 2);
+  t.root['#model-download'].click();
+  await flush();
+  assert.match(t.confirms[0], /caramel-config/);
+  assert.doesNotMatch(t.confirms[0], /caramel-model/);
+  assert.deepEqual(JSON.parse(t.calls.at(-1).options.body), { languages: ['caramel-2'] });
+});
+
 test('download consent, persisted job reconnection, cancellation, and retry', async () => {
   const t = setup({ responses: {
     '/models/downloads': { job_id: 'job1', status: 'downloading', bytes_done: 50, bytes_total: null },

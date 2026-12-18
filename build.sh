@@ -220,6 +220,16 @@ prepare_macos_python_runtime() {
     exit 1
   fi
 
+  if [[ "$("$python_bin" -c 'import platform; print(platform.machine())')" == arm64 ]]; then
+    require_cmd uv
+    # MLX publishes a Metal runtime for each macOS version. Avoid requiring
+    # the build machine's OS on every Mac that runs the app.
+    MACOSX_DEPLOYMENT_TARGET=14.0 UV_PROJECT_ENVIRONMENT="$BUILD_VENV_DIR" \
+      uv sync --locked --project "$ROOT_DIR" --python "$python_bin" \
+        --python-platform aarch64-apple-darwin --no-install-project --link-mode copy
+    source_venv_dir="$BUILD_VENV_DIR"
+  fi
+
   echo "Preparing bundled Python runtime..."
   rm -rf "$BUNDLED_RUNTIME_DIR"
   cp -R "$source_venv_dir" "$BUNDLED_RUNTIME_DIR"

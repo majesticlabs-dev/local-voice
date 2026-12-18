@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from ..core.config import config
 from ..core.jobs import registry
 from ..core.models import ExportRequest
 from ..core.setup import local_voice_paths, SetupNeeded
+from ..providers.base import StreamingTTSProvider
 
 router = APIRouter()
 
@@ -48,6 +50,11 @@ def _synthesize_cached(text: str, voice: str, rate: float, fmt: str) -> bytes:
 
 @router.post("/export")
 async def export_audio(req: ExportRequest):
+    # An in-progress job still needs the event loop to serve audio and /stop.
+    return await asyncio.to_thread(_export_audio, req)
+
+
+def _export_audio(req: ExportRequest):
     fmt = req.format if req.format in MIME else "mp3"
     if fmt != "mp3":
         raise HTTPException(400, "Export currently supports mp3 only")
@@ -89,11 +96,19 @@ async def export_audio(req: ExportRequest):
 
     chunks = chunk_text(
         text,
+        voice=req.voice,
         strategy=req.chunking.strategy,
         target_chars=req.chunking.target_chars,
         max_chars=min(req.chunking.max_chars, config.max_input_length),
     )
     try:
+        provider = _get_provider().for_voice(req.voice)
+        if isinstance(provider, StreamingTTSProvider):
+            # One encoder for the whole document, just like live playback.
+            with tempfile.TemporaryFile() as audio:
+                provider.write_audio(audio, chunks, req.voice, req.rate, "mp3", req.tone)
+                audio.seek(0)
+                return Response(content=audio.read(), media_type=MIME["mp3"])
         with tempfile.TemporaryDirectory(prefix="local-voice-export-") as temp_dir:
             paths: list[Path] = []
             for index, chunk in enumerate(chunks):

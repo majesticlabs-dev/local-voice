@@ -1,5 +1,7 @@
 import re
 
+from .model_catalog import CARAMEL_VOICES
+
 SENTENCE_END = re.compile(r'(?<=[.!?])\s+')
 PARAGRAPH_BREAK = re.compile(r'\n\s*\n')
 
@@ -9,6 +11,8 @@ def chunk_text(
     strategy: str = "sentence",
     target_chars: int = 500,
     max_chars: int = 1000,
+    *,
+    voice: str = "",
 ) -> list[str]:
     if target_chars <= 0 or max_chars <= 0:
         raise ValueError("Chunk sizes must be positive")
@@ -16,6 +20,16 @@ def chunk_text(
     text = text.strip()
     if not text:
         return []
+    if voice in CARAMEL_VOICES:
+        # Caramel is trained for short utterances. Keep sentence boundaries,
+        # then use the normal word splitter for unusually long sentences.
+        limit = min(target_chars, max_chars, 220)
+        return [
+            chunk
+            for paragraph in PARAGRAPH_BREAK.split(text)
+            for sentence in SENTENCE_END.split(paragraph)
+            for chunk in _chunk_by_sentence(sentence, limit, limit)
+        ]
     if len(text) <= max_chars:
         return [text]
 

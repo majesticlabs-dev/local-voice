@@ -9,7 +9,11 @@ dependencies = [
     "uvicorn[standard]>=0.29",
     "pydantic>=2.0",
     "kokoro>=0.9",
+    "num2words",
     "numpy",
+    # uv leaves platform_release empty for an explicit macOS wheel target.
+    "mlx==0.32.5; sys_platform == 'darwin' and platform_machine == 'arm64' and (platform_release >= '23' or platform_release == '')",
+    "tokenizers==0.22.2; sys_platform == 'darwin' and platform_machine == 'arm64' and (platform_release >= '23' or platform_release == '')",
     "pyyaml>=6.0",
     "piper-tts>=1.7.0",
     "torch==2.11.0+cpu; sys_platform == 'linux' and platform_machine == 'x86_64'",

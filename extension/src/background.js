@@ -567,7 +567,9 @@ async function speak(extraction, tabId) {
   }
 
   const settings = await loadSettings();
-  api = new LocalTTSClient(settings.serverUrl);
+  if (generation !== playbackGeneration) return;
+  const client = new LocalTTSClient(settings.serverUrl);
+  api = client;
 
   const sessionId = crypto.randomUUID();
   updateJob({
@@ -585,8 +587,9 @@ async function speak(extraction, tabId) {
   });
 
   try {
-    if (text.length <= CHUNK_THRESHOLD) {
-      const blob = await api.synthesize({
+    const caramel = settings.voice.startsWith('caramel-2-');
+    if (!caramel && text.length <= CHUNK_THRESHOLD) {
+      const blob = await client.synthesize({
         text,
         voice: settings.voice,
         rate: settings.rate,
@@ -606,9 +609,11 @@ async function speak(extraction, tabId) {
       updateJob({ chunksTotal: 1 });
       await sendPlayerMessage({ type: MSG.PLAYER_PLAY, dataUrl, single: true });
     } else {
-      const result = await api.stream({
+      const result = await client.stream({
         text,
         voice: settings.voice,
+        tone: caramel ? settings.tone : undefined,
+        live: caramel && settings.format === 'mp3',
         rate: settings.rate,
         format: settings.format,
         chunking: {
@@ -618,15 +623,24 @@ async function speak(extraction, tabId) {
         },
         sessionId,
       });
-      if (generation !== playbackGeneration) return;
+      if (generation !== playbackGeneration) {
+        await client.stop(result.job_id || sessionId);
+        return;
+      }
 
       updateJob({ id: result.job_id || sessionId, chunksTotal: result.chunks.length });
+      if (result.live_url) {
+        await sendPlayerMessage({
+          type: MSG.PLAYER_PLAY, dataUrl: client.baseUrl + result.live_url, single: true,
+        });
+        return;
+      }
 
       const chunkUrls = result.chunks.map(c => c.url);
       for (let i = 0; i < chunkUrls.length; i++) {
         if (generation !== playbackGeneration) return;
 
-        const blob = await api.fetchChunk(chunkUrls[i]);
+        const blob = await client.fetchChunk(chunkUrls[i]);
         if (generation !== playbackGeneration) return;
 
         const dataUrl = await new Promise((resolve, reject) => {

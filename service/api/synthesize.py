@@ -32,7 +32,7 @@ async def synthesize(req: SynthesizeRequest):
 
     fmt = req.format if req.format in MIME else "mp3"
     local_voice_paths(req.voice)
-    key = cache_key(req.text, req.voice, req.rate, fmt)
+    key = cache_key(req.text, req.voice, req.rate, fmt, req.tone)
 
     cached = get_cached(key, fmt)
     if cached:
@@ -42,7 +42,7 @@ async def synthesize(req: SynthesizeRequest):
     try:
         # Synthesis is CPU-bound; keep it off the event loop.
         audio_bytes = await asyncio.to_thread(
-            provider.synthesize, req.text, req.voice, req.rate, fmt
+            provider.synthesize, req.text, req.voice, req.rate, fmt, **req.voice_options()
         )
     except SetupNeeded:
         raise
