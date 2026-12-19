@@ -26,6 +26,9 @@ class RouterProvider(TTSProvider):
                 return provider
         return self._default
 
+    def for_voice(self, voice: str) -> TTSProvider:
+        return self._route(voice)
+
     def is_ready(self) -> bool:
         return all(provider.is_ready() for provider in self._providers)
 
@@ -36,9 +39,9 @@ class RouterProvider(TTSProvider):
         return voices
 
     def synthesize(
-        self, text: str, voice: str, rate: float, audio_format: str
+        self, text: str, voice: str, rate: float, audio_format: str, **options
     ) -> bytes:
-        return self._route(voice).synthesize(text, voice, rate, audio_format)
+        return self._route(voice).synthesize(text, voice, rate, audio_format, **options)
 
     def cancel(self, job_id: str) -> None:
         for provider in self._providers:

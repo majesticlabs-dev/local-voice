@@ -11,12 +11,13 @@ def _get_provider():
     return get_provider()
 
 
-@router.get("/voices", response_model=VoicesResponse)
+@router.get("/voices", response_model=VoicesResponse, response_model_exclude_none=True)
 async def voices():
     provider = _get_provider()
+    inventory = catalog()
     installed = {
         voice["id"]: voice["installed"]
-        for language in catalog()["languages"]
+        for language in inventory["languages"] + inventory["packs"]
         for voice in language["voices"]
     }
     return VoicesResponse(voices=[

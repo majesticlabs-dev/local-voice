@@ -5,7 +5,10 @@ revisions; inventory verifies file content rather than trusting file size.
 """
 from dataclasses import dataclass
 import hashlib
+from importlib.util import find_spec
 from pathlib import Path
+import platform
+import sys
 from threading import Lock
 
 _verified: dict[Path, tuple[tuple[int, int, int, int, str], str]] = {}
@@ -34,6 +37,7 @@ def _state(path: Path, size: int, mtime_ns: int, ino: int, ctime_ns: int, digest
 from .config import config
 
 KOKORO_SOURCE = "https://huggingface.co/hexgrad/Kokoro-82M"
+CARAMEL_SOURCE = "https://huggingface.co/naklecha/caramel-2"
 PIPER_SOURCE = "https://huggingface.co/rhasspy/piper-voices"
 SPACY_SOURCE = ("https://github.com/explosion/spacy-models/releases/download/"
                 "en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl")
@@ -91,6 +95,25 @@ def _digest(path: Path) -> str:
 
 
 KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+CARAMEL_REVISION = "c9d3330b16626cbbf49339387c67386326aed792"
+CARAMEL_VOICES = {"caramel-2-female": "Caramel 2 Female", "caramel-2-male": "Caramel 2 Male"}
+CARAMEL_SUPPORTED = (
+    sys.platform == "darwin" and platform.machine() == "arm64"
+    and int(platform.release().split(".")[0]) >= 23  # macOS 14
+    and config.engine == "kokoro"
+    and find_spec("mlx") is not None and find_spec("tokenizers") is not None
+)
+CARAMEL_ASSETS = tuple(
+    Asset(f"caramel-{name}", f"caramel-2/{filename}", size, CARAMEL_SOURCE,
+          CARAMEL_REVISION, "Apache-2.0", digest, filename)
+    for name, filename, size, digest in (
+        ("config", "config.json", 4171, "8e1d5c0363d9cc824d7ac4030c7e67234c4a518566d9ad15b9275b634d2b937e"),
+        ("tokenizer", "tokenizer.json", 3676772, "f8984687e4a92a3503d521396d454b7d68e9fdaab2a0288eb3536c7c1aa4bc20"),
+        ("model", "model.safetensors", 2201743416, "8b450164f911c252e4bf3c6814acc4baf7c1c77d9c991fa0c129da07a87ff08a"),
+        ("vocoder", "vocoder.safetensors", 182957428, "ca9f684d651c06ce388a091300afac81675102c10a11b39f4454adc721fe1e73"),
+        ("voices", "voices.safetensors", 1789343, "d7d9b56e15e1a2be6a4200cfae415a86f3c91ef6122a85a1a35ff747dd6f76f1"),
+    )
+)
 PIPER_REVISION = "375a0fe641dea077c2a47b4e9a056d6da521eed3"
 VOICE_DIGESTS = {
     "af_bella": "8cb64e02fcc8de0327a8e13817e49c76c945ecf0052ceac97d3081480e8e48d6",
@@ -141,7 +164,18 @@ LANGUAGES = {
 }
 
 
+if CARAMEL_SUPPORTED:
+    ASSETS.update({asset.id: asset for asset in CARAMEL_ASSETS})
+    LANGUAGES["caramel-2"] = {
+        "label": "English · Caramel-2 by Cloudy", "engine": "caramel",
+        "assets": tuple(asset.id for asset in CARAMEL_ASSETS),
+        "voices": CARAMEL_VOICES, "optional": True,
+    }
+
+
 def voice_assets(language: str, voice: str) -> tuple[str, ...]:
+    if language == "caramel-2":
+        return LANGUAGES[language]["assets"]
     if language == "ru":
         return ("piper-dmitri-onnx", "piper-dmitri-config")
     return (*LANGUAGES[language]["assets"], f"kokoro-{voice}")
@@ -151,6 +185,7 @@ def catalog(root: Path | None = None) -> dict:
     root = root if root is not None else config.models_dir
     assets = {key: asset.inventory(root) for key, asset in ASSETS.items()}
     languages = []
+    packs = []
     for code, entry in LANGUAGES.items():
         voices = []
         for voice, label in entry["voices"].items():
@@ -158,7 +193,8 @@ def catalog(root: Path | None = None) -> dict:
             voices.append({"id": voice, "label": label, "assets": required,
                            "installed": all(assets[key]["state"] == "verified" for key in required)})
         required = sorted({key for voice in voices for key in voice["assets"]})
-        languages.append({"id": code, "label": entry["label"], "engine": entry["engine"],
-                          "assets": required, "voices": voices,
-                          "installed": all(voice["installed"] for voice in voices)})
-    return {"languages": languages, "assets": list(assets.values())}
+        choices = packs if entry.get("optional") else languages
+        choices.append({"id": code, "label": entry["label"], "engine": entry["engine"],
+                        "assets": required, "voices": voices,
+                        "installed": all(voice["installed"] for voice in voices)})
+    return {"languages": languages, "packs": packs, "assets": list(assets.values())}

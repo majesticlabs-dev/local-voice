@@ -213,6 +213,10 @@ textarea {
   gap: 8px;
 }
 
+.field[hidden] {
+  display: none;
+}
+
 .field + .field,
 .field + .actions,
 .actions + .playback-card,

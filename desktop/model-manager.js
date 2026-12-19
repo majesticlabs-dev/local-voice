@@ -1,7 +1,13 @@
 // Model management uses a bounded native proxy. No token reaches JavaScript.
 const JOB_KEY = 'local-voice-model-job';
 const active = (job) => job && ['queued', 'downloading'].includes(job.status);
-const bytes = (size) => size == null ? 'unknown size' : `${(size / 1048576).toFixed(1)} MiB`;
+function bytes(size) {
+  if (size == null) return 'unknown size';
+  if (size < 1024) return `${size} B`;
+  if (size < 1048576) return `${(size / 1024).toFixed(1)} KiB`;
+  if (size < 1073741824) return `${(size / 1048576).toFixed(1)} MiB`;
+  return `${(size / 1073741824).toFixed(2)} GiB`;
+}
 
 export function createNativeModelRequest(invoke) {
   return async (path, options = {}) => {
@@ -115,7 +121,8 @@ export function createModelManager({ root, request, confirm, storage, onCatalog 
     try { await action(); } catch (error) { notice = error.message; render(); }
   };
   const refresh = async () => {
-    catalog = await call('');
+    const inventory = await call('');
+    catalog = { ...inventory, languages: [...inventory.languages, ...(inventory.packs ?? [])] };
     available = true;
     onCatalog(catalog);
     migration = (await call('/migration')).candidates;

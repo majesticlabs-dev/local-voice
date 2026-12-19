@@ -36,7 +36,13 @@
     },
     "resources": [
       "../.bundle-venv",
-      "../service",
+      "../service/*.py",
+      "../service/api/*.py",
+      "../service/core/*.py",
+      "../service/providers/*.py",
+      "../service/third_party/caramel2/*.py",
+      "../service/third_party/caramel2/LICENSE",
+      "../service/third_party/caramel2/NOTICE",
       "../config.yml",
       "../pyproject.toml",
       "../uv.lock"

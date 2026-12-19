@@ -166,6 +166,10 @@ header h1 {
   flex-shrink: 0;
 }
 
+.setting-row[hidden] {
+  display: none;
+}
+
 .setting-row select {
   flex: 1;
   padding: 6px 8px;

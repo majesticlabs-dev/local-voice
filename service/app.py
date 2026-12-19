@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import config
+from .core.model_catalog import CARAMEL_SUPPORTED
 from .core.dependencies import ProviderStatus, runtime_dependencies
 from .providers.base import TTSProvider
 from .core.setup import SetupNeeded
@@ -43,6 +44,9 @@ def _release_provider_caches(assets: set[str]) -> None:
     from .providers.piper import PiperProvider
     KokoroProvider().release_assets(assets)
     PiperProvider().release_assets(assets)
+    if CARAMEL_SUPPORTED:
+        from .providers.caramel import CaramelProvider
+        CaramelProvider().release_assets(assets)
     if "spacy-en-core-web-sm" in assets:
         from .core import spacy_model
         spacy_model.deactivate()
@@ -94,6 +98,9 @@ def _build_provider() -> TTSProvider:
     # Default engine: Kokoro for its supported languages, Piper for Russian.
     kokoro = KokoroProvider()
     providers: list[TTSProvider] = [kokoro, PiperProvider()]
+    if CARAMEL_SUPPORTED:
+        from .providers.caramel import CaramelProvider
+        providers.append(CaramelProvider())
 
     from .providers.router import RouterProvider
     return RouterProvider(providers, default=kokoro)

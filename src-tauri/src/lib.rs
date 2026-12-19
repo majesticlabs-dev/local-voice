@@ -14,10 +14,13 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 #[cfg(target_os = "linux")]
 mod linux_service;
+mod model_management;
 
 #[derive(Default)]
 struct ServiceRuntime {
     child: Option<Child>,
+    #[cfg(target_os = "macos")]
+    management_token: String,
     server_mode: bool,
     last_error: Option<String>,
     log_path: Option<PathBuf>,
@@ -245,7 +248,7 @@ fn set_ffmpeg_path(
 }
 
 #[tauri::command]
-fn manage_models(
+async fn manage_models(
     app: AppHandle,
     action: String,
     job_id: Option<String>,
@@ -253,12 +256,23 @@ fn manage_models(
     candidates: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "linux")]
-    return linux_service::manage_models(&app, &action, job_id.as_deref(), languages, candidates);
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (app, action, job_id, languages, candidates);
-        Err("Model management is not configured for this platform.".into())
-    }
+    let (port, token) = (5517, linux_service::management_token(&app)?);
+    #[cfg(target_os = "macos")]
+    let (port, token) = {
+        let state = app.state::<ServiceManager>();
+        let mut runtime = state.0.lock().map_err(|_| "Service state lock poisoned")?;
+        refresh_service_runtime(&mut runtime)?;
+        if runtime.child.is_none() {
+            return Err("Start the Local Voice service to manage models.".into());
+        }
+        (app.state::<AppConfigState>().0.service.port, runtime.management_token.clone())
+    };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return model_management::manage_models(
+        port, &token, &action, job_id.as_deref(), languages, candidates,
+    ).await;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    Err("Model management is not configured for this platform.".into())
 }
 
 #[tauri::command]
@@ -740,13 +754,12 @@ fn build_service_command(
             if !cfg!(debug_assertions) {
                 command
                     .env("PYTHONHOME", &runtime_root)
+                    .env("PYTHONDONTWRITEBYTECODE", "1")
                     .env("PYTHONNOUSERSITE", "1");
                 // The Linux standalone interpreter finds its standard library and
                 // site-packages relative to PYTHONHOME. Retain macOS's existing path.
                 if cfg!(target_os = "linux") {
-                    command
-                        .env_remove("PYTHONPATH")
-                        .env("PYTHONDONTWRITEBYTECODE", "1");
+                    command.env_remove("PYTHONPATH");
                 } else {
                     command.env("PYTHONPATH", bundled_pythonpath(&runtime_root)?);
                 }
@@ -839,6 +852,15 @@ fn restart_service(
         mut command,
         log_path,
     } = build_service_command(app, config, settings, runtime.server_mode)?;
+    // The embedded service and native proxy share a per-launch secret. It is
+    // never persisted or sent to the webview, even in LAN server mode.
+    #[cfg(target_os = "macos")]
+    {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes).map_err(|e| format!("Cannot initialize model management: {e}"))?;
+        runtime.management_token = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        command.env("LV_MANAGEMENT_TOKEN", &runtime.management_token);
+    }
     match command.spawn() {
         Ok(child) => {
             runtime.child = Some(child);

@@ -29,7 +29,7 @@ export class LocalTTSClient {
     return res.json();
   }
 
-  async synthesize({ text, voice, rate, format, lang, sessionId, normalizeAudio }) {
+  async synthesize({ text, voice, rate, format, tone, lang, sessionId, normalizeAudio }) {
     const res = await fetch(`${this.baseUrl}/synthesize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -38,6 +38,7 @@ export class LocalTTSClient {
         voice,
         rate,
         format,
+        tone,
         lang: lang || 'en',
         session_id: sessionId,
         normalize_audio: normalizeAudio ?? true,
@@ -49,7 +50,7 @@ export class LocalTTSClient {
     return res.blob();
   }
 
-  async stream({ text, voice, rate, format, chunking, sessionId }) {
+  async stream({ text, voice, rate, format, chunking, sessionId, tone, live }) {
     const res = await fetch(`${this.baseUrl}/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -58,6 +59,8 @@ export class LocalTTSClient {
         voice,
         rate,
         format,
+        tone,
+        live,
         chunking: chunking || { strategy: 'sentence', target_chars: 500, max_chars: 1000 },
         session_id: sessionId,
       }),

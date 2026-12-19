@@ -12,6 +12,7 @@ class Job:
     ready_chunks: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     done: threading.Event = field(default_factory=threading.Event)
+    live: bool = False
 
     def cancel(self):
         with self.lock:
@@ -65,8 +66,8 @@ class JobRegistry:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
 
-    def create(self, job_id: str) -> Job:
-        job = Job(job_id=job_id)
+    def create(self, job_id: str, *, live: bool = False) -> Job:
+        job = Job(job_id=job_id, live=live)
         with self._lock:
             previous = self._jobs.get(job_id)
             if previous is not None:

@@ -2,6 +2,7 @@ export const DEFAULT_SETTINGS = {
   serverUrl: 'http://127.0.0.1:5517',
   engine: 'kokoro',
   voice: 'af_bella',
+  tone: 'normal',
   rate: 1.0,
   format: 'mp3',
   mode: 'selection',

@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..core.model_catalog import catalog
+from ..core.model_catalog import LANGUAGES, catalog
 from ..core import model_downloads, model_lifecycle
 
 router = APIRouter(prefix="/models", tags=["model management"])
@@ -30,7 +30,7 @@ def authorize(request: Request) -> None:
         raise HTTPException(403, "Management authorization required")
 
 
-LanguageId = Literal["en", "es", "ru"]
+LanguageId = Literal[*LANGUAGES]
 
 
 class DownloadRequest(BaseModel):
